@@ -1,0 +1,574 @@
+{
+  "name": "LeadPilot BYOL Domain List Pre-Flight Audit (Sheets -> API -> 3-Lane Routing)",
+  "nodes": [
+    {
+      "id": "sn-byol-overview",
+      "name": "BYOL Pre-Flight Setup Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -480,
+        -80
+      ],
+      "parameters": {
+        "width": 416,
+        "height": 576,
+        "content": "## LeadPilot BYOL Domain List Pre-Flight Audit (MIT)\n\nTakes any existing prospect list from Google Sheets (exported from Apollo, Crunchbase, or LinkedIn Sales Navigator) and runs LeadPilot's 4-step verification pipeline before a single cold email leaves your sequencer.\n\n### Setup Instructions\n1. Create a free 10-credit LeadPilot workspace at https://leadpilot.dovafy.com/app to get your `lp_live_...` API key.\n2. In n8n, create a **Header Auth** credential named `LeadPilot API Key` with Header Name `X-API-Key` and Value `lp_live_...`.\n3. Replace `REPLACE_WITH_GOOGLE_SHEET_ID` in the Google Sheets nodes. Your input sheet `Prospect_Domains` should have columns `company_name` and `company_domain`.\n4. Optional: customize `offerPitch` inside **Build BYOL Request Payload** so LeadPilot anchors every subject line and first line to your product pitch.\n\n### Built-In Protections\n- Chunked execution (3 domains/step) with automatic credit refunds on any upstream failure.\n- `excludePreviousRuns: true` prevents paying twice for the same company.\n- Automatically splits output into `Safe_Outreach_Queue`, `SEG_LinkedIn_Queue`, and `Suppression_List`.\n\nLicense: MIT (Dovafy Labs)."
+      }
+    },
+    {
+      "id": "sn-byol-sec-1",
+      "name": "Section 1 - Load Prospect Domains",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -80
+      ],
+      "parameters": {
+        "width": 720,
+        "height": 272,
+        "color": 7,
+        "content": "### 1. Load Domains from Google Sheets & Format BYOL Batch"
+      }
+    },
+    {
+      "id": "sn-byol-sec-2",
+      "name": "Section 2 - Chunked Pipeline Loop",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        768,
+        -80
+      ],
+      "parameters": {
+        "width": 736,
+        "height": 448,
+        "color": 7,
+        "content": "### 2. Queue Run & Poll `/api/runs/{id}/step` Until Complete"
+      }
+    },
+    {
+      "id": "sn-byol-sec-3",
+      "name": "Section 3 - Export & 3-Lane Output",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1552,
+        -128
+      ],
+      "parameters": {
+        "width": 976,
+        "height": 624,
+        "color": 7,
+        "content": "### 3. Export Verified JSON & Split into Safe / SEG / Suppression Sheets"
+      }
+    },
+    {
+      "id": "byol-trigger",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        48,
+        32
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "byol-read-sheet",
+      "name": "Read Prospect Domains (Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        272,
+        32
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Prospect_Domains"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "byol-build-payload",
+      "name": "Build BYOL Request Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        496,
+        32
+      ],
+      "parameters": {
+        "jsCode": "const rows = $input.all().map((i) => i.json);\nconst byolDomains = [];\nfor (const r of rows) {\n  const domain = String(r.company_domain || r.domain || r.website || \"\").trim();\n  const company = String(r.company_name || r.company || \"\").trim();\n  if (!domain) continue;\n  byolDomains.push(company ? `${company}, ${domain}` : domain);\n  if (byolDomains.length >= 100) break;\n}\nreturn [{\n  json: {\n    name: `n8n BYOL Audit ${new Date().toISOString().slice(0, 10)}`,\n    byolDomains,\n    limit: Math.max(1, byolDomains.length),\n    filters: {\n      mode: \"byol\",\n      excludePreviousRuns: true,\n      offerPitch: \"We help B2B revenue teams automate pre-send compliance and deliverability checks.\",\n      outreachTone: \"direct\",\n    },\n  },\n}];"
+      }
+    },
+    {
+      "id": "byol-create-run",
+      "name": "Create LeadPilot BYOL Run",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        816,
+        32
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://leadpilot.dovafy.com/api/runs",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 15000
+        }
+      }
+    },
+    {
+      "id": "byol-step-run",
+      "name": "Advance Pipeline Chunk (3/step)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1040,
+        32
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://leadpilot.dovafy.com/api/runs/{{ $json.run ? $json.run.id : $json.runId }}/step",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        }
+      }
+    },
+    {
+      "id": "byol-more-pending",
+      "name": "More Pending Companies?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1264,
+        32
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-remaining-pending",
+              "leftValue": "={{ Number($json.remainingPending || 0) }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "byol-wait-chunk",
+      "name": "Wait 2s Between Chunks",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1040,
+        224
+      ],
+      "parameters": {
+        "amount": 2,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "byol-export-json",
+      "name": "Export Verified Leads JSON",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1600,
+        32
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://leadpilot.dovafy.com/api/runs/{{ $json.run.id }}/export?format=json",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 15000
+        }
+      }
+    },
+    {
+      "id": "byol-split-leads",
+      "name": "Split Verified Leads",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        1824,
+        32
+      ],
+      "parameters": {
+        "fieldToSplitOut": "leads",
+        "options": {}
+      }
+    },
+    {
+      "id": "byol-safety-switch",
+      "name": "Route by Outreach Safety",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        2048,
+        32
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "outputKey": "SAFE_TO_OUTREACH",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "byol-safe",
+                    "leftValue": "={{ $json.outreach_safety }}",
+                    "rightValue": "SAFE_TO_OUTREACH",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputKey": "CAUTION_SEG",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "byol-seg",
+                    "leftValue": "={{ $json.outreach_safety }}",
+                    "rightValue": "CAUTION_SEG",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputKey": "SKIP",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "byol-skip",
+                    "leftValue": "={{ $json.outreach_safety }}",
+                    "rightValue": "SKIP",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "byol-write-safe",
+      "name": "Write Safe_Outreach_Queue",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2304,
+        -48
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Safe_Outreach_Queue"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "company_name": "={{ $json.company_name }}",
+            "company_domain": "={{ $json.company_domain }}",
+            "email_gateway": "={{ $json.email_gateway }}",
+            "spf_dmarc_grade": "={{ $json.spf_dmarc_grade }}",
+            "active_jobs": "={{ $json.active_jobs }}",
+            "subject_line": "={{ $json.subject_line }}",
+            "personalization_first_line": "={{ $json.personalization_first_line }}"
+          }
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "byol-write-seg",
+      "name": "Write SEG_LinkedIn_Queue",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2304,
+        144
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "SEG_LinkedIn_Queue"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "company_name": "={{ $json.company_name }}",
+            "company_domain": "={{ $json.company_domain }}",
+            "email_gateway": "={{ $json.email_gateway }}",
+            "target_buyer_titles": "={{ ($json.target_buyer_titles || []).join(\" | \") }}",
+            "linkedin_note": "={{ $json.linkedin_note }}",
+            "linkedin_people_search_url": "={{ $json.linkedin_people_search_url }}"
+          }
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "byol-write-skip",
+      "name": "Write Suppression_List",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2304,
+        336
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Suppression_List"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "company_name": "={{ $json.company_name }}",
+            "company_domain": "={{ $json.company_domain }}",
+            "sanctions_status": "={{ $json.sanctions_status }}",
+            "email_gateway": "={{ $json.email_gateway }}"
+          }
+        },
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Read Prospect Domains (Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Prospect Domains (Sheets)": {
+      "main": [
+        [
+          {
+            "node": "Build BYOL Request Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build BYOL Request Payload": {
+      "main": [
+        [
+          {
+            "node": "Create LeadPilot BYOL Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create LeadPilot BYOL Run": {
+      "main": [
+        [
+          {
+            "node": "Advance Pipeline Chunk (3/step)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Advance Pipeline Chunk (3/step)": {
+      "main": [
+        [
+          {
+            "node": "More Pending Companies?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "More Pending Companies?": {
+      "main": [
+        [
+          {
+            "node": "Wait 2s Between Chunks",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Export Verified Leads JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait 2s Between Chunks": {
+      "main": [
+        [
+          {
+            "node": "Advance Pipeline Chunk (3/step)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Export Verified Leads JSON": {
+      "main": [
+        [
+          {
+            "node": "Split Verified Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Verified Leads": {
+      "main": [
+        [
+          {
+            "node": "Route by Outreach Safety",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Outreach Safety": {
+      "main": [
+        [
+          {
+            "node": "Write Safe_Outreach_Queue",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Write SEG_LinkedIn_Queue",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Write Suppression_List",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "name": "LeadPilot"
+    },
+    {
+      "name": "BYOL Audit"
+    },
+    {
+      "name": "Cold Email"
+    }
+  ],
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

@@ -1,0 +1,533 @@
+{
+  "name": "LeadPilot Weekly Watchlist -> SEG Safety Router (Clay + Sheets + Slack)",
+  "nodes": [
+    {
+      "id": "sn-overview",
+      "name": "Setup & Architecture Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -480,
+        -80
+      ],
+      "parameters": {
+        "width": 416,
+        "height": 608,
+        "content": "## LeadPilot Watchlist -> SEG Safety Router (MIT)\n\nAutomatically receives Monday Watchlist delta webhooks from **LeadPilot by Dovafy Labs** (https://leadpilot.dovafy.com), verifies the HMAC-SHA256 signature, and routes every B2B account by deliverability safety.\n\n### Quick Setup (3 Minutes)\n1. Activate this workflow and copy the Production Webhook URL.\n2. In LeadPilot Workbench (/app) -> Weekly Automated Watchlists, paste the URL and copy the one-time `whsec_lp_...` signing secret.\n3. Set `LEADPILOT_WEBHOOK_SECRET` in n8n environment variables (or replace the fallback placeholder in **Verify HMAC Signature**).\n4. Replace `REPLACE_WITH_CLAY_WEBHOOK_ID` with your Clay Webhook table URL (or Instantly/Smartlead webhook).\n5. Connect your Google Sheets (`Safe_Outreach_Queue`, `SEG_LinkedIn_Queue`, `Suppression_List`) and Slack credentials.\n\n### 3-Lane Deliverability Shield\n- **SAFE_TO_OUTREACH**: Standard Google Workspace / M365 + Sanctions CLEAR -> pushed to Clay/sequencer.\n- **CAUTION_SEG**: Proofpoint / Mimecast / Barracuda SEG detected -> routed to SDR Slack alert + LinkedIn People search shortcut.\n- **SKIP**: Sanctions hit, invalid MX, or <30d shell domain -> logged to Suppression List.\n\nLicense: MIT (Dovafy Labs). Strictly public B2B company intelligence; zero consumer PII."
+      }
+    },
+    {
+      "id": "sn-sec-1",
+      "name": "Section 1 - Webhook & HMAC Auth",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -80
+      ],
+      "parameters": {
+        "width": 720,
+        "height": 304,
+        "color": 7,
+        "content": "### 1. Receive Watchlist Webhook & Verify HMAC-SHA256 (`X-LeadPilot-Signature`)"
+      }
+    },
+    {
+      "id": "sn-sec-2",
+      "name": "Section 2 - Split & Safety Switch",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        768,
+        -80
+      ],
+      "parameters": {
+        "width": 528,
+        "height": 304,
+        "color": 7,
+        "content": "### 2. Split `leads[]` & Grade by SEG Safety"
+      }
+    },
+    {
+      "id": "sn-sec-3",
+      "name": "Section 3 - Downstream Destinations",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1344,
+        -144
+      ],
+      "parameters": {
+        "width": 608,
+        "height": 688,
+        "color": 7,
+        "content": "### 3. Route SAFE -> Clay/Sheets | SEG -> Slack/LinkedIn | SKIP -> Suppression"
+      }
+    },
+    {
+      "id": "sn-sec-4",
+      "name": "Section 4 - Security Alert",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        768,
+        272
+      ],
+      "parameters": {
+        "width": 528,
+        "height": 256,
+        "color": 7,
+        "content": "### 4. Reject Unsigned / Tampered Requests"
+      }
+    },
+    {
+      "id": "lp-wh-trigger",
+      "name": "LeadPilot Watchlist Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        48,
+        48
+      ],
+      "webhookId": "leadpilot-watchlist-router-v1",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "leadpilot-watchlist",
+        "responseMode": "onReceived",
+        "options": {
+          "rawBody": true
+        }
+      }
+    },
+    {
+      "id": "lp-verify-hmac",
+      "name": "Verify HMAC Signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        272,
+        48
+      ],
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst item = $input.first();\nconst headers = item.json.headers || {};\nconst providedSig = String(headers[\"x-leadpilot-signature\"] || headers[\"X-LeadPilot-Signature\"] || \"\").trim().toLowerCase();\nconst secret = ($env.LEADPILOT_WEBHOOK_SECRET || \"REPLACE_WITH_LEADPILOT_WHSEC\").trim();\nconst body = item.json.body || item.json;\nconst rawBody = item.binary && item.binary.data ? Buffer.from(item.binary.data.data, \"base64\").toString(\"utf8\") : JSON.stringify(body);\n\n// Allow unsigned manual run.exported pushes only when secret placeholder is untouched\nconst enforceHmac = secret && secret !== \"REPLACE_WITH_LEADPILOT_WHSEC\";\nlet signatureValid = !enforceHmac;\nif (enforceHmac && providedSig) {\n  const expected = crypto.createHmac(\"sha256\", secret).update(rawBody, \"utf8\").digest(\"hex\");\n  const a = Buffer.from(providedSig, \"utf8\");\n  const b = Buffer.from(expected, \"utf8\");\n  signatureValid = a.length === b.length && crypto.timingSafeEqual(a, b);\n}\n\nreturn [{\n  json: {\n    signatureValid,\n    event: body.event || \"watchlist.weekly_delta\",\n    watchlistId: body.watchlistId || null,\n    watchlistName: body.watchlistName || body.runName || \"LeadPilot Batch\",\n    runId: body.runId || null,\n    generatedAt: body.generatedAt || body.exportedAt || new Date().toISOString(),\n    count: Number(body.count || (Array.isArray(body.leads) ? body.leads.length : 0)),\n    leads: Array.isArray(body.leads) ? body.leads : [],\n  },\n}];"
+      }
+    },
+    {
+      "id": "lp-sig-if",
+      "name": "Signature Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        496,
+        48
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-sig-valid",
+              "leftValue": "={{ $json.signatureValid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "lp-split-leads",
+      "name": "Split Leads Array",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        816,
+        48
+      ],
+      "parameters": {
+        "fieldToSplitOut": "leads",
+        "options": {}
+      }
+    },
+    {
+      "id": "lp-safety-switch",
+      "name": "Route by Outreach Safety",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1040,
+        48
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "outputKey": "SAFE_TO_OUTREACH",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "rule-safe",
+                    "leftValue": "={{ $json.outreach_safety }}",
+                    "rightValue": "SAFE_TO_OUTREACH",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputKey": "CAUTION_SEG",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "rule-seg",
+                    "leftValue": "={{ $json.outreach_safety }}",
+                    "rightValue": "CAUTION_SEG",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputKey": "SKIP",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "rule-skip",
+                    "leftValue": "={{ $json.outreach_safety }}",
+                    "rightValue": "SKIP",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "lp-push-clay",
+      "name": "Push SAFE to Clay Webhook",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1408,
+        -32
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.clay.com/v3/sources/webhook/REPLACE_WITH_CLAY_WEBHOOK_ID",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 10000
+        }
+      }
+    },
+    {
+      "id": "lp-sheet-safe",
+      "name": "Log SAFE Queue (Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1680,
+        -32
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Safe_Outreach_Queue"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "company_name": "={{ $json.company_name }}",
+            "company_domain": "={{ $json.company_domain }}",
+            "email_gateway": "={{ $json.email_gateway }}",
+            "spf_dmarc_grade": "={{ $json.spf_dmarc_grade }}",
+            "intent_score": "={{ $json.intent_score }}",
+            "active_jobs": "={{ $json.active_jobs }}",
+            "target_buyer_titles": "={{ ($json.target_buyer_titles || []).join(\" | \") }}",
+            "subject_line": "={{ $json.subject_line }}",
+            "personalization_first_line": "={{ $json.personalization_first_line }}",
+            "linkedin_people_search_url": "={{ $json.linkedin_people_search_url }}"
+          }
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "lp-slack-seg",
+      "name": "Alert SDR on SEG Account (Slack)",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        1408,
+        176
+      ],
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#outbound-seg-alerts"
+        },
+        "text": "=*CAUTION_SEG Account Detected (Route to Plain-Text / LinkedIn)*\nCompany: {{ $json.company_name }} (`{{ $json.company_domain }}`)\nGateway: {{ $json.email_gateway }} | DMARC: {{ $json.dmarc_policy }}\nHiring: {{ $json.active_jobs }} open roles (Intent {{ $json.intent_score }})\nTarget Buyers: {{ ($json.target_buyer_titles || []).join(\", \") }}\nLinkedIn Search: {{ $json.linkedin_people_search_url }}\nSuggested LinkedIn Note: {{ $json.linkedin_note }}",
+        "otherOptions": {}
+      }
+    },
+    {
+      "id": "lp-sheet-seg",
+      "name": "Log SEG LinkedIn Queue (Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1680,
+        176
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "SEG_LinkedIn_Queue"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "company_name": "={{ $json.company_name }}",
+            "company_domain": "={{ $json.company_domain }}",
+            "email_gateway": "={{ $json.email_gateway }}",
+            "dmarc_policy": "={{ $json.dmarc_policy }}",
+            "target_buyer_titles": "={{ ($json.target_buyer_titles || []).join(\" | \") }}",
+            "linkedin_note": "={{ $json.linkedin_note }}",
+            "linkedin_people_search_url": "={{ $json.linkedin_people_search_url }}"
+          }
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "lp-sheet-skip",
+      "name": "Log Suppression List (Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1408,
+        384
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Suppression_List"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "company_name": "={{ $json.company_name }}",
+            "company_domain": "={{ $json.company_domain }}",
+            "outreach_safety": "={{ $json.outreach_safety }}",
+            "sanctions_status": "={{ $json.sanctions_status }}",
+            "email_gateway": "={{ $json.email_gateway }}",
+            "dmarc_policy": "={{ $json.dmarc_policy }}"
+          }
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "lp-slack-bad-sig",
+      "name": "Alert Invalid Webhook Signature",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        928,
+        368
+      ],
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#security-alerts"
+        },
+        "text": "=:warning: Rejected LeadPilot webhook payload with invalid HMAC-SHA256 `X-LeadPilot-Signature`. Verify `LEADPILOT_WEBHOOK_SECRET` matches your Watchlist signing secret.",
+        "otherOptions": {}
+      }
+    }
+  ],
+  "connections": {
+    "LeadPilot Watchlist Webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify HMAC Signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify HMAC Signature": {
+      "main": [
+        [
+          {
+            "node": "Signature Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature Valid?": {
+      "main": [
+        [
+          {
+            "node": "Split Leads Array",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Alert Invalid Webhook Signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Leads Array": {
+      "main": [
+        [
+          {
+            "node": "Route by Outreach Safety",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Outreach Safety": {
+      "main": [
+        [
+          {
+            "node": "Push SAFE to Clay Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Alert SDR on SEG Account (Slack)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Suppression List (Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Push SAFE to Clay Webhook": {
+      "main": [
+        [
+          {
+            "node": "Log SAFE Queue (Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert SDR on SEG Account (Slack)": {
+      "main": [
+        [
+          {
+            "node": "Log SEG LinkedIn Queue (Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "name": "LeadPilot"
+    },
+    {
+      "name": "B2B Outbound"
+    },
+    {
+      "name": "Deliverability"
+    }
+  ],
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

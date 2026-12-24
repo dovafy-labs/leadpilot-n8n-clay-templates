@@ -1,0 +1,462 @@
+{
+  "name": "Free B2B SEG Firewall & Sanctions Checker (Zero API Key Starter)",
+  "nodes": [
+    {
+      "id": "sn-free-overview",
+      "name": "10-Second Quickstart Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -480,
+        -80
+      ],
+      "parameters": {
+        "width": 416,
+        "height": 528,
+        "content": "## Free B2B SEG Firewall & Sanctions Checker (Zero API Key)\n\nImport this MIT workflow into n8n and click **Test Workflow** immediately - zero API keys or credentials required.\n\n### What It Checks for Every Domain\n- **Enterprise SEG Firewalls**: Detects Proofpoint, Mimecast, Barracuda, Cisco IronPort, and Broadcom Symantec MessageLabs MX gateways before you burn sender reputation.\n- **Email Auth & Domain Age**: Live SPF validity, DMARC enforcement policy, and RDAP registration age (<30d shell domain trap detection).\n- **Sanctions & Legal Entity**: US OFAC SDN, UK FCDO, and UN sanctions screening plus GLEIF LEI and SEC EDGAR issuer status.\n- **Live ATS Hiring Intent**: Active Greenhouse/Lever/Ashby openings and suggested decision-maker titles.\n\n### Free Limit & Scaling Up\n- Public `/api/check-domain` allows **12 free domain checks per day per IP**.\n- Need to batch-audit 50-200 domains with offer-anchored first lines? Switch to our **BYOL Domain List Pre-Flight** workflow using a free 10-credit key from https://leadpilot.dovafy.com/app.\n\nLicense: MIT (Dovafy Labs)."
+      }
+    },
+    {
+      "id": "sn-free-sec-1",
+      "name": "Section 1 - Sample Domains",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -80
+      ],
+      "parameters": {
+        "width": 720,
+        "height": 272,
+        "color": 7,
+        "content": "### 1. Define Test Domains (Edit to Your Own Prospects)"
+      }
+    },
+    {
+      "id": "sn-free-sec-2",
+      "name": "Section 2 - Free SEG Check API",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        768,
+        -80
+      ],
+      "parameters": {
+        "width": 512,
+        "height": 272,
+        "color": 7,
+        "content": "### 2. Call `/api/check-domain` (No Auth Required) & Classify"
+      }
+    },
+    {
+      "id": "sn-free-sec-3",
+      "name": "Section 3 - Actionable Output Lanes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1328,
+        -128
+      ],
+      "parameters": {
+        "width": 352,
+        "height": 576,
+        "color": 7,
+        "content": "### 3. Clean 3-Lane Output (Connect Slack, Clay, or Sheets)"
+      }
+    },
+    {
+      "id": "free-trigger",
+      "name": "Click Test Workflow",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        48,
+        32
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "free-set-domains",
+      "name": "Set Sample Domains",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        272,
+        32
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "assign-domains",
+              "name": "domains",
+              "type": "array",
+              "value": "={{ [\"salesforce.com\", \"okta.com\", \"stripe.com\", \"hubspot.com\"] }}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "free-split-domains",
+      "name": "Split Domains",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        496,
+        32
+      ],
+      "parameters": {
+        "fieldToSplitOut": "domains",
+        "options": {}
+      }
+    },
+    {
+      "id": "free-http-check",
+      "name": "Audit Domain via LeadPilot",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        816,
+        32
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://leadpilot.dovafy.com/api/check-domain",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ domain: $json.domains }) }}",
+        "options": {
+          "timeout": 15000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 1000
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "free-switch",
+      "name": "Route by Safety Grade",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1040,
+        32
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "outputKey": "SAFE_TO_OUTREACH",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "free-rule-safe",
+                    "leftValue": "={{ $json.outreachSafety }}",
+                    "rightValue": "SAFE_TO_OUTREACH",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputKey": "CAUTION_SEG",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "free-rule-seg",
+                    "leftValue": "={{ $json.outreachSafety }}",
+                    "rightValue": "CAUTION_SEG",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputKey": "SKIP",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "free-rule-skip",
+                    "leftValue": "={{ $json.outreachSafety }}",
+                    "rightValue": "SKIP",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "free-out-safe",
+      "name": "Safe to Cold Email",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1392,
+        -48
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "s-1",
+              "name": "domain",
+              "type": "string",
+              "value": "={{ $json.domain }}"
+            },
+            {
+              "id": "s-2",
+              "name": "companyName",
+              "type": "string",
+              "value": "={{ $json.companyName }}"
+            },
+            {
+              "id": "s-3",
+              "name": "emailGateway",
+              "type": "string",
+              "value": "={{ $json.mailtrust.providerLabel }}"
+            },
+            {
+              "id": "s-4",
+              "name": "dmarcPolicy",
+              "type": "string",
+              "value": "={{ $json.mailtrust.dmarcPolicy }}"
+            },
+            {
+              "id": "s-5",
+              "name": "activeJobs",
+              "type": "number",
+              "value": "={{ $json.hiring ? $json.hiring.activeJobs : 0 }}"
+            },
+            {
+              "id": "s-6",
+              "name": "targetBuyerTitles",
+              "type": "string",
+              "value": "={{ ($json.targetBuyerTitles || []).join(\" | \") }}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "free-out-seg",
+      "name": "SEG Firewall -> Plain-Text or LinkedIn",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1392,
+        144
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c-1",
+              "name": "domain",
+              "type": "string",
+              "value": "={{ $json.domain }}"
+            },
+            {
+              "id": "c-2",
+              "name": "companyName",
+              "type": "string",
+              "value": "={{ $json.companyName }}"
+            },
+            {
+              "id": "c-3",
+              "name": "segGateway",
+              "type": "string",
+              "value": "={{ $json.mailtrust.segGatewayLabel || $json.mailtrust.providerLabel }}"
+            },
+            {
+              "id": "c-4",
+              "name": "outreachGuidance",
+              "type": "string",
+              "value": "={{ $json.mailtrust.outreachGuidance }}"
+            },
+            {
+              "id": "c-5",
+              "name": "targetBuyerTitles",
+              "type": "string",
+              "value": "={{ ($json.targetBuyerTitles || []).join(\" | \") }}"
+            },
+            {
+              "id": "c-6",
+              "name": "linkedinPeopleSearchUrl",
+              "type": "string",
+              "value": "={{ $json.linkedinPeopleSearchUrl }}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "free-out-skip",
+      "name": "Suppress / Do Not Send",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1392,
+        320
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "k-1",
+              "name": "domain",
+              "type": "string",
+              "value": "={{ $json.domain }}"
+            },
+            {
+              "id": "k-2",
+              "name": "sanctionsVerdict",
+              "type": "string",
+              "value": "={{ $json.bizverify.sanctionsVerdict }}"
+            },
+            {
+              "id": "k-3",
+              "name": "emailGateway",
+              "type": "string",
+              "value": "={{ $json.mailtrust.providerLabel }}"
+            },
+            {
+              "id": "k-4",
+              "name": "dmarcPolicy",
+              "type": "string",
+              "value": "={{ $json.mailtrust.dmarcPolicy }}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Click Test Workflow": {
+      "main": [
+        [
+          {
+            "node": "Set Sample Domains",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Sample Domains": {
+      "main": [
+        [
+          {
+            "node": "Split Domains",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Domains": {
+      "main": [
+        [
+          {
+            "node": "Audit Domain via LeadPilot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Audit Domain via LeadPilot": {
+      "main": [
+        [
+          {
+            "node": "Route by Safety Grade",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Safety Grade": {
+      "main": [
+        [
+          {
+            "node": "Safe to Cold Email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "SEG Firewall -> Plain-Text or LinkedIn",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Suppress / Do Not Send",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "name": "LeadPilot"
+    },
+    {
+      "name": "Free Tool"
+    },
+    {
+      "name": "SEG Firewall"
+    }
+  ],
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}
